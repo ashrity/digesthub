@@ -7,83 +7,43 @@ datasource db {
   provider = "postgresql"
 }
 
-model User {
-  id              String         @id @default(cuid())
-  email           String         @unique
-  name            String?
-  passwordHash    String
-  ingestEmail     String         @unique
-  deliveryTime    String         @default("07:00")
-  timezone        String         @default("America/New_York")
-  createdAt       DateTime       @default(now())
-  updatedAt       DateTime       @updatedAt
-  subscriptions   Subscription[]
-  inboundEmails   InboundEmail[]
-  digestLogs      DigestLog[]
+/// Someone who opted in to the daily brief.
+model Subscriber {
+  id               String      @id @default(cuid())
+  email            String      @unique
+  /// Secret used in the "manage preferences" link sent by email.
+  token            String      @unique
+  /// Topic keys: ids from src/lib/topics.ts, or "custom:<search phrase>".
+  topics           String[]
+  active           Boolean     @default(true)
+  lastManualSendAt DateTime?
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+  digestLogs       DigestLog[]
 }
 
-model Newsletter {
-  id            String         @id @default(cuid())
-  name          String
-  senderEmail   String         @unique
-  description   String?
-  category      Category       @default(UNCATEGORIZED)
-  websiteUrl    String?
-  createdAt     DateTime       @default(now())
-  subscriptions Subscription[]
-  inboundEmails InboundEmail[]
+/// One day's summarized brief for one topic, shared by every subscriber.
+model TopicBrief {
+  id        String   @id @default(cuid())
+  topicKey  String
+  /// Calendar date in America/New_York, YYYY-MM-DD.
+  dateKey   String
+  payload   Json
+  createdAt DateTime @default(now())
+
+  @@unique([topicKey, dateKey])
 }
 
-model Subscription {
-  id           String     @id @default(cuid())
-  userId       String
-  newsletterId String
-  active       Boolean    @default(true)
-  createdAt    DateTime   @default(now())
-  updatedAt    DateTime   @updatedAt
-  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  newsletter   Newsletter @relation(fields: [newsletterId], references: [id], onDelete: Cascade)
-
-  @@unique([userId, newsletterId])
-}
-
-model InboundEmail {
-  id           String      @id @default(cuid())
-  userId       String
-  newsletterId String?
-  fromEmail    String
-  subject      String
-  htmlBody     String
-  textBody     String?
-  receivedAt   DateTime    @default(now())
-  included     Boolean     @default(false)
-  user         User        @relation(fields: [userId], references: [id], onDelete: Cascade)
-  newsletter   Newsletter? @relation(fields: [newsletterId], references: [id])
-}
-
+/// One row per subscriber per day, so a brief is never sent twice.
 model DigestLog {
-  id         String   @id @default(cuid())
-  userId     String
-  sentAt     DateTime @default(now())
-  emailCount Int
-  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-}
+  id           String     @id @default(cuid())
+  subscriberId String
+  dateKey      String
+  storyCount   Int        @default(0)
+  scheduledFor DateTime
+  providerId   String?
+  createdAt    DateTime   @default(now())
+  subscriber   Subscriber @relation(fields: [subscriberId], references: [id], onDelete: Cascade)
 
-enum Category {
-  TECHNOLOGY
-  BUSINESS
-  FINANCE
-  HEALTH
-  SCIENCE
-  SPORTS
-  ENTERTAINMENT
-  POLITICS
-  AUTOMOTIVE
-  DESIGN
-  FOOD
-  TRAVEL
-  EDUCATION
-  GAMING
-  LIFESTYLE
-  UNCATEGORIZED
+  @@unique([subscriberId, dateKey])
 }

@@ -1,159 +1,118 @@
 # OneDigest
 
-A full-stack newsletter  platform that consolidates all your opted-in newsletter subscriptions into a single, organized daily digest email at a time/frequency of the user's choosing. The full newsletter will be separated by categories of the user's interests.
+Pick the topics you care about and get one email every morning at 7:00 AM Eastern that summarizes what was published about each of them in the previous 24 hours, with a link to every source.
 
-## How It Works
+## How it works
 
-1. **Register** — a unique ingest email is generated (e.g. `a3f8b2c1@onedigest.com`)
-2. **Forward newsletters** to that ingest email
-3. **Auto-subscribe** — the first email from a newsletter automatically creates a subscription
-4. **Browse** a catalog of newsletters (scraped from Substack, Beehiiv) and subscribe manually
-5. **Configure** your preferred delivery time and timezone in Settings
-6. **Receive** a single daily digest email with all newsletters grouped by category
+1. **Sign up** with just an email address. No password.
+2. **Pick topics.** Choosing one suggests close relatives: pick Finance and you are offered Crypto, Stock Market, Economy and more. You can also add your own (a brand, a team, a company).
+3. **Get the brief.** Each morning one email arrives with a section per topic. Every story has a short summary and names its sources.
+4. **Change your mind any time.** Every email carries a private link for changing topics, pausing, or unsubscribing.
 
-## Key Features
+## What happens each morning
 
-- **Inbound email processing** — SendGrid Inbound Parse webhook receives forwarded emails, auto-categorizes them using keyword-based scoring across 16 categories (Technology, Finance, Health, etc.), and stores them
-- **Daily digest delivery** — A BullMQ background worker compiles unread emails into a styled HTML digest and sends it via SendGrid at each user's configured delivery time
-- **Newsletter catalog** — Scrapers pull newsletters from Substack and Beehiiv to seed a browsable, searchable catalog with category filtering
-- **Subscription management** — Dashboard lets users toggle subscriptions on/off or remove them
-- **Dark mode** — Theme toggle with Tailwind dark mode support
+```
+Vercel Cron, 10:00 UTC (5–6 AM Eastern)
+        |
+GET /api/cron/daily
+        |
+For each topic anyone follows:
+  fetch the topic's publisher feeds + a Google News search (last 24h)
+  de-duplicate, then have Claude pick and summarize the top stories,
+  citing the articles each summary is based on
+        |
+For each subscriber:
+  build one email from their topics
+  hand it to Resend, scheduled for exactly 7:00 AM America/New_York
+```
 
-## Technology Stack
+- The job runs a little early and the email is *scheduled* for 7:00, so delivery time does not depend on when the job happens to start, and daylight saving time is handled.
+- Each topic is summarized once per day and shared by everyone who follows it.
+- A subscriber is never sent two briefs for the same date, so the job is safe to run twice.
+- Without an Anthropic API key the brief still goes out, using the excerpt each publisher puts in its feed instead of a written summary.
+
+## Technology
 
 | Layer | Technology |
 |---|---|
-| Framework | Next.js 16 (App Router, Turbopack) |
-| Frontend | React 19, TypeScript, Tailwind CSS v4 |
-| Database | PostgreSQL 17 via Prisma 7 ORM |
-| Auth | NextAuth.js v4 (credentials provider, JWT sessions, bcrypt) |
-| Email | SendGrid (inbound parse + outbound delivery) |
-| Job Queue | BullMQ + Redis 7 |
-| Scraping | Cheerio (HTML parsing for Substack/Beehiiv) |
-| Infrastructure | Docker Compose (PostgreSQL + Redis containers) |
+| Framework | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4 |
+| Database | PostgreSQL via Prisma 7 |
+| News | Publisher RSS/Atom feeds and Google News RSS |
+| Summaries | Claude (Anthropic API) |
+| Email | Resend |
+| Schedule | Vercel Cron |
 
-## Architecture
-
-```
-User forwards email
-       |
-SendGrid Inbound Parse --> POST /api/inbound
-       |
-  Store in DB (InboundEmail table)
-  Auto-categorize & auto-subscribe
-       |
-Background Worker (BullMQ, every 60s)
-  --> checks delivery time per user
-  --> compiles unread emails by category
-  --> sends styled HTML digest via SendGrid
-```
-
-### Database Schema
-
-5 main tables: **User**, **Newsletter**, **Subscription**, **InboundEmail**, and **DigestLog**.
-
-### Project Structure
+## Project structure
 
 ```
 src/
-  app/              # Next.js App Router pages & API routes
-    api/
-      auth/         # Registration & NextAuth endpoints
-      inbound/      # SendGrid webhook for incoming emails
-      newsletters/  # Newsletter catalog API
-      subscriptions/# Subscription management API
-      settings/     # User settings API
-    dashboard/      # User subscription management page
-    browse/         # Newsletter catalog browser page
-    settings/       # User preferences page
-  components/       # React components (Navbar, NewsletterCard, etc.)
-  lib/              # Core logic (auth, prisma, categorize, email)
-  workers/          # Background digest sender worker
-prisma/
-  schema.prisma     # Database schema
-  seed.ts           # Database seeding script
-  scrapers/         # Substack & Beehiiv scrapers
-scripts/            # Utility & test scripts
+  app/
+    page.tsx                  Landing page and sign-up
+    manage/[token]/           Private settings page
+    api/subscribe/            Sign-up
+    api/subscriber/[token]/   Change topics, pause, unsubscribe, send now
+    api/cron/daily/           The daily job
+  components/                 SignupFlow, TopicPicker, ManagePanel
+  lib/
+    topics.ts                 Topics, their feeds and related suggestions
+    feeds.ts                  Fetching and parsing news feeds
+    summarize.ts              Claude summaries with source citations
+    email.ts                  Email templates and sending
+    digest.ts                 The daily run
+    time.ts                   7:00 AM Eastern calculations
+prisma/schema.prisma          Subscriber, TopicBrief, DigestLog
+tests/                        Unit tests
+vercel.json                   Build command and cron schedule
 ```
 
-## Getting Started
+To add or change a topic, edit `src/lib/topics.ts`.
 
-### Prerequisites
+## Running locally
 
-- Node.js
-- Docker (for PostgreSQL and Redis)
-- SendGrid account (API key + Inbound Parse configured)
-
-### Setup
-
-1. Clone the repository and install dependencies:
+Requires Node.js 20+ and a PostgreSQL database (`docker compose up -d` starts one).
 
 ```bash
 npm install
-```
-
-2. Start the database and Redis services:
-
-```bash
-docker compose up -d
-```
-
-3. Set up your environment variables (see `.env.example`):
-
-```
-DATABASE_URL="postgresql://postgres:yourpassword@localhost:5433/digesthub"
-NEXTAUTH_SECRET="your-secret"
-NEXTAUTH_URL="http://localhost:3000"
-SENDGRID_API_KEY="SG...."
-SENDGRID_FROM_EMAIL="digest@yourdomain.com"
-```
-
-4. Run database migrations and seed:
-
-```bash
-npm run db:migrate
-npm run db:seed
-```
-
-5. Run the development server:
-
-```bash
+cp .env.example .env      # then fill in the values
+npm run db:deploy         # create the tables
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open http://localhost:3000.
 
-6. In a separate terminal, start the digest worker:
+| Variable | Purpose |
+|---|---|
+| `DATABASE_URL` | PostgreSQL connection string |
+| `RESEND_API_KEY` | Sends email. Without it, emails are logged to the console |
+| `EMAIL_FROM` | Sender. Defaults to Resend's test sender, which only delivers to your own Resend account address |
+| `ANTHROPIC_API_KEY` | Writes the summaries. Optional |
+| `ANTHROPIC_MODEL` | Optional. Defaults to `claude-opus-5-5` |
+| `APP_URL` | Public address, used for links in emails |
+| `CRON_SECRET` | Protects the daily job endpoint |
+| `ALLOWED_EMAILS` | Optional comma-separated list of addresses allowed to sign up |
 
-```bash
-npm run worker:digest
-```
-
-### Available Scripts
+### Scripts
 
 | Script | Description |
 |---|---|
-| `npm run dev` | Start development server |
-| `npm run build` | Build for production |
-| `npm run start` | Start production server |
-| `npm run worker:digest` | Run the background digest worker |
-| `npm run db:migrate` | Run Prisma migrations |
-| `npm run db:generate` | Generate Prisma client |
-| `npm run db:studio` | Open Prisma Studio |
-| `npm run db:seed` | Seed the newsletter catalog |
-| `npm run test:inbound` | Simulate an inbound email |
-| `npm run test:app` | Run integration tests |
+| `npm run dev` | Development server |
+| `npm run build` | Production build |
+| `npm test` | Unit tests |
+| `npm run typecheck` / `npm run lint` | Static checks |
+| `npm run db:migrate` | Create a migration during development |
+| `npm run db:deploy` | Apply migrations |
+| `npm run digest:preview -- automotive crypto` | Build a brief from live news and write it to `brief-preview.html`. No database or email needed |
+| `npm run digest:run` | Run the daily job once |
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Deploying
 
-## Learn More
+The app is set up for Vercel with a Postgres database from the Vercel Marketplace (Neon).
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-- [Next.js GitHub repository](https://github.com/vercel/next.js)
+1. Import the repository into Vercel.
+2. Add a Neon Postgres database to the project from the Storage tab. It sets `DATABASE_URL` and `DATABASE_URL_UNPOOLED`.
+3. Add the environment variables from the table above: `RESEND_API_KEY`, `ANTHROPIC_API_KEY`, `CRON_SECRET` (any long random string), and `APP_URL` (the site's address).
+4. Deploy. The build applies database migrations, and `vercel.json` registers the daily job.
 
-## Deploy on Vercel
+On Vercel's free plan a cron job starts some time within its scheduled hour. That is why the job runs at 10:00 UTC and schedules the email for 7:00 AM Eastern rather than sending it directly.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out the [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+To send from your own address and to other people, verify a domain in Resend and set `EMAIL_FROM`.
