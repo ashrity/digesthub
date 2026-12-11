@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { dateKeyFor, deliveryTimeFor, firstDeliveryDateKey, longDate } from "../src/lib/time";
-import { parseFeed, toPlainText } from "../src/lib/feeds";
+import { extractArticleText, parseFeed, toPlainText } from "../src/lib/feeds";
 import { customTopicKey, normalizeTopicKeys, relatedTopics, resolveTopic, TOPICS, MAX_TOPICS } from "../src/lib/topics";
-import { renderDigestEmail } from "../src/lib/email";
+import { renderDigestEmail, storyAnchor } from "../src/lib/email";
 import { briefFromFeeds } from "../src/lib/summarize";
 import { normalizeEmail } from "../src/lib/subscribers";
 
@@ -128,4 +128,37 @@ test("emails are normalized and validated", () => {
   assert.equal(normalizeEmail("  Me@Example.COM "), "me@example.com");
   assert.equal(normalizeEmail("nope"), null);
   assert.equal(normalizeEmail(42), null);
+});
+
+test("article text keeps real paragraphs and drops page chrome", () => {
+  const long = "This paragraph is long enough to count as part of the article body text. ".repeat(4).trim();
+  const html = `<html><body><nav><p>${long} NAVIGATION</p></nav><article><p>Share</p><p>${long}</p><script>var p = "<p>${long} SCRIPT</p>";</script><p>${long} Second.</p></article><footer><p>${long} FOOTER</p></footer></body></html>`;
+  const text = extractArticleText(html);
+  assert.ok(text.includes("Second."));
+  assert.ok(!/NAVIGATION|SCRIPT|FOOTER|Share/.test(text));
+  assert.equal(text.split("\n\n").length, 2);
+});
+
+test("stories with an in-depth version link to it on the web brief", () => {
+  const story = { title: "T", summary: "S", sources: [{ name: "Outlet", url: "https://example.com/a" }] };
+  const brief = {
+    topicKey: "custom:Porsche 911",
+    label: "Porsche 911",
+    overview: "",
+    stories: [story, { ...story, detail: "More.\n\nEven more." }],
+    writtenBy: "claude" as const,
+    itemCount: 2,
+  };
+  assert.equal(storyAnchor(brief.topicKey, 1), "custom-porsche-911-2");
+  const email = renderDigestEmail({
+    briefs: [brief],
+    dateLabel: "Friday, December 11, 2026",
+    manageLink: "https://example.com/manage/abc",
+    briefLink: "https://example.com/brief/abc?d=2026-12-11",
+  });
+  assert.equal(email.html.split("Read the in-depth version").length - 1, 1);
+  assert.ok(email.html.includes("https://example.com/brief/abc?d=2026-12-11#custom-porsche-911-2"));
+  assert.ok(email.text.includes("In-depth version: https://example.com/brief/abc?d=2026-12-11#custom-porsche-911-2"));
+  const without = renderDigestEmail({ briefs: [brief], dateLabel: "x", manageLink: "https://example.com/m" });
+  assert.ok(!without.html.includes("Read the in-depth version"));
 });

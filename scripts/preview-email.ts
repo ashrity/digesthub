@@ -24,6 +24,9 @@ async function main() {
     const items = await gatherTopicItems(topic, now);
     const brief = await writeTopicBrief(topic, items);
     console.log(`${topic.label}: ${items.length} articles in the last 24h, ${brief.stories.length} stories (${brief.writtenBy})`);
+    const deep = brief.stories.filter((s) => s.detail).length;
+    console.log(`  ${deep} of ${brief.stories.length} stories have an in-depth version`);
+    if (process.argv.includes("--print")) console.log(JSON.stringify(brief.stories.slice(0, 2), null, 2));
     briefs.push(brief);
   }
 
@@ -31,6 +34,7 @@ async function main() {
     briefs,
     dateLabel: longDate(dateKeyFor(now)),
     manageLink: "http://localhost:3000/manage/preview",
+    briefLink: "http://localhost:3000/brief/preview",
   });
   writeFileSync(outFile, email.html);
   console.log(`\n${email.subject}\nWrote ${outFile}`);

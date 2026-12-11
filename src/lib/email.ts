@@ -15,6 +15,17 @@ export function manageUrl(token: string): string {
   return `${appUrl()}/manage/${token}`;
 }
 
+/** The web version of a subscriber's brief for one date. */
+export function briefUrl(token: string, dateKey: string): string {
+  return `${appUrl()}/brief/${token}?d=${dateKey}`;
+}
+
+/** Stable id for a story, used to link from the email to the web version. */
+export function storyAnchor(topicKey: string, index: number): string {
+  const slug = topicKey.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  return `${slug}-${index + 1}`;
+}
+
 export function emailConfigured(): boolean {
   return Boolean(process.env.RESEND_API_KEY);
 }
@@ -139,8 +150,10 @@ export function renderDigestEmail(opts: {
   briefs: TopicBriefData[];
   dateLabel: string;
   manageLink: string;
+  /** Web version of this brief, where each story's longer write-up can be expanded. */
+  briefLink?: string;
 }): RenderedEmail {
-  const { dateLabel, manageLink } = opts;
+  const { dateLabel, manageLink, briefLink } = opts;
   const withNews = opts.briefs.filter((b) => b.stories.length > 0);
   const quiet = opts.briefs.filter((b) => b.stories.length === 0);
   const storyCount = withNews.reduce((n, b) => n + b.stories.length, 0);
@@ -148,7 +161,15 @@ export function renderDigestEmail(opts: {
   const sections = withNews
     .map((brief) => {
       const stories = brief.stories
-        .map((story) => {
+        .map((story, index) => {
+          // Mail apps such as Gmail cannot show collapsible text, so the longer
+          // write-up opens on the web version, already expanded.
+          const more =
+            story.detail && briefLink
+              ? `<p style="margin:8px 0 0;font:600 14px/1.5 ${FONT};"><a href="${safeUrl(
+                  `${briefLink}#${storyAnchor(brief.topicKey, index)}`
+                )}" style="color:${INK};text-decoration:none;border-bottom:1px solid ${ACCENT};">&#9662; Read the in-depth version</a></p>`
+              : "";
           const sources = story.sources
             .map(
               (s) =>
@@ -161,6 +182,7 @@ export function renderDigestEmail(opts: {
           return `<tr><td style="padding:16px 0 0;">
 <p style="margin:0;font:600 17px/1.35 ${FONT};color:${INK};">${escapeHtml(story.title)}</p>
 ${summary}
+${more}
 <p style="margin:8px 0 0;font:13px/1.5 ${FONT};color:${MUTED};">${story.sources.length > 1 ? "Sources" : "Source"}: ${sources}</p>
 </td></tr>`;
         })
@@ -219,9 +241,12 @@ ${quietNote}
   for (const brief of withNews) {
     textLines.push(brief.label.toUpperCase(), "");
     if (brief.overview) textLines.push(brief.overview, "");
-    for (const story of brief.stories) {
+    for (const [index, story] of brief.stories.entries()) {
       textLines.push(story.title);
       if (story.summary) textLines.push(story.summary);
+      if (story.detail && briefLink) {
+        textLines.push(`  In-depth version: ${briefLink}#${storyAnchor(brief.topicKey, index)}`);
+      }
       for (const s of story.sources) textLines.push(`  ${s.name}: ${s.url}`);
       textLines.push("");
     }

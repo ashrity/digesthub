@@ -8,6 +8,8 @@ export interface NewsItem {
   source: string;
   /** The excerpt the publisher put in its feed, as plain text. May be empty. */
   snippet: string;
+  /** The full article text, when the feed carries it. */
+  body?: string;
   publishedAt: Date;
 }
 
@@ -18,6 +20,10 @@ const FETCH_TIMEOUT_MS = 12_000;
 const MAX_ITEMS = 36;
 const MAX_PER_SOURCE = 8;
 const SNIPPET_LENGTH = 480;
+/** Feed content at least this long is treated as the article itself. */
+const MIN_BODY_LENGTH = 1200;
+const MAX_BODY_LENGTH = 7000;
+const ARTICLE_TIMEOUT_MS = 8_000;
 
 const parser = new XMLParser({
   ignoreAttributes: false,
@@ -103,6 +109,8 @@ interface RawItem {
   title: string;
   url: string;
   snippet: string;
+  /** The longest text the feed carries for the item. */
+  fullText: string;
   publishedAt: Date | null;
   /** Publisher named by the item itself (Google News). */
   itemSource: string;
@@ -136,6 +144,7 @@ export function parseFeed(xml: string): RawItem[] {
       title: toPlainText(text(item.title)),
       url: text(item.link) || text((item.guid as Xml)?.["#text"] ?? item.guid),
       snippet: toPlainText(body),
+      fullText: toPlainText(text(item["content:encoded"])),
       publishedAt: date && !Number.isNaN(date.getTime()) ? date : null,
       itemSource: toPlainText(text(item.source)),
     });
@@ -148,6 +157,7 @@ export function parseFeed(xml: string): RawItem[] {
       title: toPlainText(text(entry.title)),
       url: atomLink(entry),
       snippet: toPlainText(text(entry.summary) || text(entry.content)),
+      fullText: toPlainText(text(entry.content)),
       publishedAt: date && !Number.isNaN(date.getTime()) ? date : null,
       itemSource: "",
     });
@@ -171,6 +181,52 @@ async function fetchXml(url: string): Promise<string | null> {
     return await res.text();
   } catch {
     return null;
+  }
+}
+
+/** Pulls the readable paragraphs out of an article page. */
+export function extractArticleText(html: string): string {
+  const cleaned = html
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<(script|style|noscript|nav|header|footer|aside|form|figure|svg|iframe)\b[\s\S]*?<\/\1>/gi, " ");
+  const article = cleaned.match(/<article\b[\s\S]*<\/article>/i)?.[0] ?? cleaned;
+  const paragraphs: string[] = [];
+  for (const match of article.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)) {
+    const paragraph = toPlainText(match[1]);
+    // Short paragraphs are mostly bylines, captions and buttons.
+    if (paragraph.length >= 60) paragraphs.push(paragraph);
+  }
+  return truncate(paragraphs.join("\n\n"), MAX_BODY_LENGTH);
+}
+
+/**
+ * Returns the text of an article, or an empty string when it cannot be read
+ * (paywalls, blocked requests, or Google News links, which only redirect).
+ */
+export async function fetchArticleText(item: NewsItem): Promise<string> {
+  if (item.body) return item.body;
+  let host: string;
+  try {
+    host = new URL(item.url).hostname;
+  } catch {
+    return "";
+  }
+  if (host.endsWith("news.google.com")) return "";
+  try {
+    const res = await fetch(item.url, {
+      headers: {
+        "user-agent": "Mozilla/5.0 (compatible; OneDigestBot/1.0; daily news brief)",
+        accept: "text/html,application/xhtml+xml",
+      },
+      signal: AbortSignal.timeout(ARTICLE_TIMEOUT_MS),
+      redirect: "follow",
+      cache: "no-store",
+    });
+    if (!res.ok || !(res.headers.get("content-type") ?? "").includes("html")) return "";
+    const articleText = extractArticleText(await res.text());
+    return articleText.length >= 400 ? articleText : "";
+  } catch {
+    return "";
   }
 }
 
@@ -211,6 +267,7 @@ export async function gatherTopicItems(topic: Topic, now: Date): Promise<NewsIte
             url: item.url,
             source: feed.name,
             snippet: truncate(item.snippet, SNIPPET_LENGTH),
+            body: item.fullText.length >= MIN_BODY_LENGTH ? truncate(item.fullText, MAX_BODY_LENGTH) : undefined,
             publishedAt: item.publishedAt!,
           }));
       })

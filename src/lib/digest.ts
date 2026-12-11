@@ -1,7 +1,7 @@
 import { prisma } from "./prisma";
 import { gatherTopicItems } from "./feeds";
-import { writeTopicBrief, type TopicBriefData } from "./summarize";
-import { manageUrl, renderDigestEmail, sendEmail } from "./email";
+import { BRIEF_VERSION, writeTopicBrief, type TopicBriefData } from "./summarize";
+import { briefUrl, manageUrl, renderDigestEmail, sendEmail } from "./email";
 import { resolveTopic } from "./topics";
 import { dateKeyFor, deliveryTimeFor, longDate } from "./time";
 
@@ -25,7 +25,7 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
 }
 
 function emptyBrief(topicKey: string, label: string): TopicBriefData {
-  return { topicKey, label, overview: "", stories: [], writtenBy: "feeds", itemCount: 0 };
+  return { version: BRIEF_VERSION, topicKey, label, overview: "", stories: [], writtenBy: "feeds", itemCount: 0 };
 }
 
 /**
@@ -39,7 +39,11 @@ export async function getTopicBrief(topicKey: string, dateKey: string, now: Date
   const cached = await prisma.topicBrief.findUnique({
     where: { topicKey_dateKey: { topicKey: topic.id, dateKey } },
   });
-  if (cached) return cached.payload as unknown as TopicBriefData;
+  if (cached) {
+    const stored = cached.payload as unknown as TopicBriefData;
+    // Briefs stored by an older version of the app are rebuilt.
+    if (stored.version === BRIEF_VERSION) return stored;
+  }
 
   let brief: TopicBriefData;
   try {
@@ -57,7 +61,7 @@ export async function getTopicBrief(topicKey: string, dateKey: string, now: Date
       await prisma.topicBrief.upsert({
         where: { topicKey_dateKey: { topicKey: topic.id, dateKey } },
         create: { topicKey: topic.id, dateKey, payload },
-        update: {},
+        update: { payload },
       });
     } catch (error) {
       // Storing the brief only saves work on a re-run; the email can still go out.
@@ -134,7 +138,12 @@ export async function runDailyDigest(now = new Date()): Promise<DailyRunResult> 
         .map((key) => briefs.get(key))
         .filter((b): b is TopicBriefData => Boolean(b));
       const link = manageUrl(subscriber.token);
-      const email = renderDigestEmail({ briefs: mine, dateLabel: longDate(dateKey), manageLink: link });
+      const email = renderDigestEmail({
+        briefs: mine,
+        dateLabel: longDate(dateKey),
+        manageLink: link,
+        briefLink: briefUrl(subscriber.token, dateKey),
+      });
       const sent = await sendEmail({
         to: subscriber.email,
         subject: email.subject,
@@ -168,7 +177,12 @@ export async function sendBriefNow(subscriberId: string, now = new Date()) {
   const briefs = await briefsFor(subscriber.topics, dateKey, now);
   const mine = subscriber.topics.map((key) => briefs.get(key)).filter((b): b is TopicBriefData => Boolean(b));
   const link = manageUrl(subscriber.token);
-  const email = renderDigestEmail({ briefs: mine, dateLabel: longDate(dateKey), manageLink: link });
+  const email = renderDigestEmail({
+        briefs: mine,
+        dateLabel: longDate(dateKey),
+        manageLink: link,
+        briefLink: briefUrl(subscriber.token, dateKey),
+      });
   const sent = await sendEmail({
     to: subscriber.email,
     subject: email.subject,

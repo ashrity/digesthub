@@ -2,12 +2,15 @@
 
 Pick the topics you care about and get one email every morning at 7:00 AM Eastern that summarizes what was published about each of them in the previous 24 hours, with a link to every source.
 
+Live at https://onedigest.vercel.app
+
 ## How it works
 
 1. **Sign up** with just an email address. No password.
 2. **Pick topics.** Choosing one suggests close relatives: pick Finance and you are offered Crypto, Stock Market, Economy and more. You can also add your own (a brand, a team, a company).
-3. **Get the brief.** Each morning one email arrives with a section per topic. Every story has a short summary and names its sources.
-4. **Change your mind any time.** Every email carries a private link for changing topics, pausing, or unsubscribing.
+3. **Get the brief.** Each morning one email arrives with a section per topic. Each section opens with a short introduction to the day, and every story has a descriptive headline, a short summary and its sources.
+4. **Go deeper when you want to.** Each story links to an in-depth version: a longer write-up based on the full source articles, for when you want more than the summary without reading the originals. It opens on the web version of your brief, where every story can be expanded in place.
+5. **Change your mind any time.** Every email carries a private link for changing topics, pausing, or unsubscribing.
 
 ## What happens each morning
 
@@ -20,6 +23,7 @@ For each topic anyone follows:
   fetch the topic's publisher feeds + a Google News search (last 24h)
   de-duplicate, then have Claude pick and summarize the top stories,
   citing the articles each summary is based on
+  read the cited articles in full and write an in-depth version of each story
         |
 For each subscriber:
   build one email from their topics
@@ -29,6 +33,8 @@ For each subscriber:
 - The job runs a little early and the email is *scheduled* for 7:00, so delivery time does not depend on when the job happens to start, and daylight saving time is handled.
 - Each topic is summarized once per day and shared by everyone who follows it.
 - A subscriber is never sent two briefs for the same date, so the job is safe to run twice.
+- The in-depth version is only offered for stories whose source articles could be read. Paywalled pages and Google News links are skipped.
+- Mail apps such as Gmail cannot show collapsible text, so the email links to the web version of the brief, which opens with that story already expanded.
 - Without an Anthropic API key the brief still goes out, using the excerpt each publisher puts in its feed instead of a written summary.
 
 ## Technology
@@ -49,14 +55,15 @@ src/
   app/
     page.tsx                  Landing page and sign-up
     manage/[token]/           Private settings page
+    brief/[token]/            Web version of a brief, with expandable in-depth stories
     api/subscribe/            Sign-up
     api/subscriber/[token]/   Change topics, pause, unsubscribe, send now
     api/cron/daily/           The daily job
-  components/                 SignupFlow, TopicPicker, ManagePanel
+  components/                 SignupFlow, TopicPicker, ManagePanel, StoryDetail
   lib/
     topics.ts                 Topics, their feeds and related suggestions
-    feeds.ts                  Fetching and parsing news feeds
-    summarize.ts              Claude summaries with source citations
+    feeds.ts                  Fetching and parsing news feeds and article pages
+    summarize.ts              Claude summaries, in-depth versions and source citations
     email.ts                  Email templates and sending
     digest.ts                 The daily run
     time.ts                   7:00 AM Eastern calculations
